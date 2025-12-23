@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Player, ViewMode } from './types';
 import Podium from './components/Podium';
 import AddPlayerForm from './components/AddPlayerForm';
@@ -6,20 +6,9 @@ import LoginForm from './components/LoginForm';
 import Button from './components/Button';
 import StatCard from './components/StatCard';
 import ScoreChart from './components/ScoreChart';
-import { Trophy, Users, TrendingUp, PlusCircle, LayoutDashboard, Timer, Search, Trash2, Database } from 'lucide-react';
+import { Trophy, Users, TrendingUp, PlusCircle, LayoutDashboard, Timer, Search, Trash2, Database, Wifi, WifiOff } from 'lucide-react';
 import { analyzePlayerPerformance } from './services/geminiService';
 import { db } from './services/db';
-
-// Sample initial data (Lap Times in seconds) used for seeding
-// const SEED_PLAYERS: Player[] = [
-//   { id: '1', name: 'NitroNick', lapTime: 24.532, game: 'RC Thunder Track', avatarUrl: 'https://picsum.photos/seed/nitro/200/200' },
-//   { id: '2', name: 'SpeedySarah', lapTime: 25.100, game: 'RC Thunder Track', avatarUrl: 'https://picsum.photos/seed/sarah/200/200' },
-//   { id: '3', name: 'DriftKing', lapTime: 25.840, game: 'RC Thunder Track', avatarUrl: 'https://picsum.photos/seed/drift/200/200' },
-//   { id: '4', name: 'TamiyaTom', lapTime: 26.200, game: 'RC Thunder Track', avatarUrl: 'https://picsum.photos/seed/tom/200/200' },
-//   { id: '5', name: 'VoltVixen', lapTime: 27.050, game: 'RC Thunder Track', avatarUrl: 'https://picsum.photos/seed/volt/200/200' },
-//   { id: '6', name: 'BrushlessBen', lapTime: 28.900, game: 'RC Thunder Track', avatarUrl: 'https://picsum.photos/seed/ben/200/200' },
-//   { id: '7', name: 'LipoLarry', lapTime: 30.150, game: 'RC Thunder Track', avatarUrl: 'https://picsum.photos/seed/larry/200/200' },
-// ];
 
 function App() {
   const [players, setPlayers] = useState<Player[]>([]);
@@ -29,28 +18,24 @@ function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const hasCheckedSeed = useRef(false);
 
-  // Initialize DB and load data on mount
+  // Subscribe to DB updates (Real-time)
   useEffect(() => {
-    const initData = async () => {
-      try {
-        const storedPlayers = await db.getAllPlayers();
-        setPlayers(storedPlayers);
-        // if (storedPlayers.length === 0) {
-        //   // Seed DB if empty
-        //   console.log("Seeding database...");
-        //   await Promise.all(SEED_PLAYERS.map(p => db.addPlayer(p)));
-        //   setPlayers(SEED_PLAYERS);
-        // } else {
-        //   setPlayers(storedPlayers);
-        // }
-      } catch (error) {
-        console.error("Failed to load data from DB:", error);
-      } finally {
+    let isMounted = true;
+    
+    // Subscribe returns an unsubscribe function
+    const unsubscribe = db.subscribe((data) => {
+        if (!isMounted) return;
+        
+        setPlayers(data);
         setIsLoadingDB(false);
-      }
+    });
+
+    return () => {
+        isMounted = false;
+        if (unsubscribe) unsubscribe();
     };
-    initData();
   }, []);
 
   // Derived state: Sorted players by Lap Time (Ascending - Lower is better)
@@ -78,24 +63,18 @@ function App() {
       id: Date.now().toString(),
     };
     
-    // Update State
-    setPlayers(prev => [...prev, player]);
-    
-    // Update DB
+    // Optimistic updates are handled by the subscription callback in real-time
+    // But we can add a loading state if needed. For now, we just push to DB.
     try {
       await db.addPlayer(player);
     } catch (err) {
       console.error("Failed to save to DB", err);
-      // Optional: Revert state if DB fails
+      alert("Failed to save score. Check connection.");
     }
   };
 
   const handleDelete = async (id: string) => {
       if (window.confirm("Are you sure you want to remove this racer?")) {
-          // Update State
-          setPlayers(prev => prev.filter(p => p.id !== id));
-          
-          // Update DB
           try {
             await db.deletePlayer(id);
           } catch (err) {
@@ -121,7 +100,7 @@ function App() {
       <div className="min-h-screen bg-[#0f172a] flex items-center justify-center text-slate-400">
         <div className="flex flex-col items-center gap-4">
           <Database className="w-12 h-12 animate-bounce text-indigo-500" />
-          <p>Starting Engine...</p>
+          <p>Connecting to Pit Wall...</p>
         </div>
       </div>
     );
@@ -141,31 +120,48 @@ function App() {
             </h1>
           </div>
           
-          <nav className="flex items-center gap-1 sm:gap-2">
-            <Button 
-              variant={viewMode === ViewMode.LEADERBOARD ? 'primary' : 'ghost'} 
-              onClick={() => setViewMode(ViewMode.LEADERBOARD)}
-              className="text-sm px-2 sm:px-4"
-            >
-              <LayoutDashboard className="w-4 h-4 sm:mr-2" />
-              <span className="hidden sm:inline">Track Board</span>
-            </Button>
-            <Button 
-              variant={viewMode === ViewMode.ADMIN ? 'primary' : 'ghost'} 
-              onClick={() => setViewMode(ViewMode.ADMIN)}
-              className="text-sm px-2 sm:px-4"
-            >
-              <PlusCircle className="w-4 h-4 sm:mr-2" />
-              <span className="hidden sm:inline">Log Time</span>
-            </Button>
-          </nav>
+          <div className="flex items-center gap-3">
+            {/* Sync Status Indicator */}
+            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-800 border border-slate-700">
+                {db.isConfigured() ? (
+                    <>
+                        <Wifi className="w-3 h-3 text-emerald-400" />
+                        <span className="text-xs text-emerald-400 font-medium">Live Sync</span>
+                    </>
+                ) : (
+                    <>
+                        <WifiOff className="w-3 h-3 text-amber-400" />
+                        <span className="text-xs text-amber-400 font-medium">Local Mode</span>
+                    </>
+                )}
+            </div>
+
+            <nav className="flex items-center gap-1 sm:gap-2">
+                <Button 
+                variant={viewMode === ViewMode.LEADERBOARD ? 'primary' : 'ghost'} 
+                onClick={() => setViewMode(ViewMode.LEADERBOARD)}
+                className="text-sm px-2 sm:px-4"
+                >
+                <LayoutDashboard className="w-4 h-4 sm:mr-2" />
+                <span className="hidden sm:inline">Track Board</span>
+                </Button>
+                <Button 
+                variant={viewMode === ViewMode.ADMIN ? 'primary' : 'ghost'} 
+                onClick={() => setViewMode(ViewMode.ADMIN)}
+                className="text-sm px-2 sm:px-4"
+                >
+                <PlusCircle className="w-4 h-4 sm:mr-2" />
+                <span className="hidden sm:inline">Log Time</span>
+                </Button>
+            </nav>
+          </div>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="pt-24 pb-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
         
-        {/* Stats Row - Updated grid to 3 columns and removed AI Commentary */}
+        {/* Stats Row */}
         {viewMode === ViewMode.LEADERBOARD && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
              <StatCard 
